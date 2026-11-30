@@ -113,9 +113,146 @@ let calificacionMaximaEquipo = 10;
 let calificacionPredeterminadaEquipo = 8;
 let modoEvaluacionActivo = false;
 let temporizadorGuardadoAlumnos = null;
+const CLAVE_CONFIGURACION = "robotica_config";
+const CLAVE_USUARIO_FIREBASE = "robotica_firebase_uid";
+const CLAVE_CAMBIOS_PENDIENTES_FIREBASE = "robotica_firebase_pending_sync";
+const NOMBRES_COLECCIONES_NUBE = {
+  equipos: "teams",
+  asistencia: "attendance",
+  evaluacion: "evaluations"
+};
+let firebaseCliente = null;
+let usuarioFirebase = null;
+let sincronizacionNubeLista = false;
+let aplicacionIniciada = false;
+let colaEscriturasNube = Promise.resolve();
+let operacionesNubeFallidas = [];
+let escriturasNubePendientes = 0;
+let modoCrearCuentaFirebase = false;
 
-// INICIALIZACIÓN Y CARGA DE LOCALSTORAGE
-document.addEventListener("DOMContentLoaded", () => {
+function actualizarEstadoNube(mensaje, error = false) {
+  const estado = document.getElementById("cloud-sync-status");
+  if (estado) {
+    estado.textContent = mensaje;
+    estado.classList.toggle("sync-error", error);
+    estado.title = mensaje;
+  }
+  const reintentar = document.getElementById("cloud-retry");
+  if (reintentar) reintentar.classList.toggle("hidden", !error || operacionesNubeFallidas.length === 0);
+}
+
+function mostrarFormularioAccesoFirebase(mensaje = "") {
+  document.getElementById("firebase-auth-overlay").classList.remove("hidden");
+  document.getElementById("firebase-auth-form").classList.remove("hidden");
+  document.getElementById("firebase-auth-progress").classList.add("hidden");
+  document.getElementById("firebase-auth-message").textContent = mensaje;
+}
+
+function mostrarProgresoFirebase(mensaje, conError = false) {
+  document.getElementById("firebase-auth-overlay").classList.remove("hidden");
+  document.getElementById("firebase-auth-form").classList.add("hidden");
+  document.getElementById("firebase-auth-progress").classList.remove("hidden");
+  document.getElementById("firebase-auth-progress-message").textContent = mensaje;
+  document.getElementById("firebase-progress-retry").classList.toggle("hidden", !conError);
+  document.getElementById("firebase-progress-signout").classList.toggle("hidden", !conError);
+}
+
+function mensajeErrorFirebase(error) {
+  if (error && error.code === "auth/unauthorized-domain") {
+    const dominio = window.location.hostname;
+    return `Firebase no autoriza "${dominio}". En Firebase Console > Authentication > Settings > Authorized domains, agrega "${dominio}" sin protocolo ni puerto. Para probar localmente, abre http://localhost:5500/index.html y agrega localhost.`;
+  }
+  const mensajes = {
+    "auth/email-already-in-use": "Ese correo ya tiene una cuenta. Inicia sesión.",
+    "auth/invalid-email": "Escribe un correo electrónico válido.",
+    "auth/invalid-credential": "Correo o contraseña incorrectos.",
+    "auth/user-not-found": "No existe una cuenta con ese correo.",
+    "auth/wrong-password": "La contraseña no es correcta.",
+    "auth/weak-password": "La contraseña debe tener al menos 6 caracteres.",
+    "auth/too-many-requests": "Hubo demasiados intentos. Espera un momento y vuelve a intentar.",
+    "auth/operation-not-allowed": "Habilita Email/Password en Authentication de Firebase.",
+    "auth/network-request-failed": "No se pudo conectar. Revisa tu conexión a internet."
+  };
+  return mensajes[error && error.code] || (error && error.message) || "Ocurrió un error inesperado.";
+}
+
+function prepararAccesoFirebase() {
+  const formulario = document.getElementById("firebase-auth-form");
+  const botonAcceso = document.getElementById("firebase-auth-submit");
+  const botonModo = document.getElementById("firebase-auth-toggle");
+  const campoContrasena = document.getElementById("firebase-password");
+
+  formulario.addEventListener("submit", async evento => {
+    evento.preventDefault();
+    if (!firebaseCliente) {
+      mostrarFormularioAccesoFirebase("No se pudo cargar Firebase. Revisa tu conexión y recarga la página.");
+      return;
+    }
+
+    const email = document.getElementById("firebase-email").value.trim();
+    const password = campoContrasena.value;
+    botonAcceso.disabled = true;
+    document.getElementById("firebase-auth-message").textContent = "Conectando...";
+    try {
+      if (modoCrearCuentaFirebase) {
+        await firebaseCliente.createUserWithEmailAndPassword(firebaseCliente.auth, email, password);
+      } else {
+        await firebaseCliente.signInWithEmailAndPassword(firebaseCliente.auth, email, password);
+      }
+    } catch (error) {
+      console.error("No se pudo autenticar con Firebase", error);
+      document.getElementById("firebase-auth-message").textContent = mensajeErrorFirebase(error);
+    } finally {
+      botonAcceso.disabled = false;
+    }
+  });
+
+  botonModo.addEventListener("click", () => {
+    modoCrearCuentaFirebase = !modoCrearCuentaFirebase;
+    botonAcceso.textContent = modoCrearCuentaFirebase ? "Crear cuenta" : "Iniciar sesión";
+    botonModo.textContent = modoCrearCuentaFirebase ? "Ya tengo cuenta" : "Crear cuenta";
+    campoContrasena.autocomplete = modoCrearCuentaFirebase ? "new-password" : "current-password";
+    document.getElementById("firebase-auth-message").textContent = "";
+  });
+
+  document.getElementById("firebase-backup-local").addEventListener("click", descargarRespaldoLocal);
+  document.getElementById("firebase-import-backup").addEventListener("click", () => {
+    document.getElementById("firebase-backup-file").click();
+  });
+  document.getElementById("firebase-backup-file").addEventListener("change", importarRespaldoLocal);
+  document.getElementById("firebase-progress-retry").addEventListener("click", () => {
+    if (usuarioFirebase) void iniciarSesionConFirebase(usuarioFirebase);
+  });
+  document.getElementById("firebase-progress-signout").addEventListener("click", cerrarSesionFirebase);
+
+  firebaseCliente = window.firebaseClient || null;
+  if (!firebaseCliente) {
+    mostrarFormularioAccesoFirebase("No se pudo cargar el SDK de Firebase. Revisa tu conexión y recarga la página.");
+    return;
+  }
+
+  firebaseCliente.onAuthStateChanged(
+    firebaseCliente.auth,
+    user => {
+      usuarioFirebase = user;
+      if (!user) {
+        sincronizacionNubeLista = false;
+        document.getElementById("firebase-signout").classList.add("hidden");
+        mostrarFormularioAccesoFirebase();
+        return;
+      }
+      void iniciarSesionConFirebase(user);
+    },
+    error => {
+      console.error("No se pudo comprobar la sesión de Firebase", error);
+      mostrarFormularioAccesoFirebase(mensajeErrorFirebase(error));
+    }
+  );
+}
+
+function iniciarAplicacionLocal() {
+  if (aplicacionIniciada) return;
+  aplicacionIniciada = true;
   cargarHistorialEquipos();
   cargarHistorialAsistencia();
   cargarHistorialEvaluacion();
@@ -136,6 +273,523 @@ document.addEventListener("DOMContentLoaded", () => {
   actualizarReloj();
   setInterval(actualizarReloj, 1000);
   setInterval(revisarHorarioAutomatico, 1000);
+}
+
+async function iniciarSesionConFirebase(user) {
+  sincronizacionNubeLista = false;
+  mostrarProgresoFirebase(`Sincronizando datos para ${user.email || "tu cuenta"}...`);
+  document.getElementById("firebase-signout").classList.add("hidden");
+  try {
+    await sincronizarDatosInicialesFirebase(user);
+    if (aplicacionIniciada) {
+      window.location.reload();
+      return;
+    }
+    sincronizacionNubeLista = true;
+    document.getElementById("firebase-auth-overlay").classList.add("hidden");
+    document.getElementById("firebase-signout").classList.remove("hidden");
+    iniciarAplicacionLocal();
+    actualizarEstadoNube(
+      obtenerImagenLocal()
+        ? "Sincronizado; la imagen local no se comparte"
+        : "Sincronizado con Firebase"
+    );
+  } catch (error) {
+    console.error("No se pudieron sincronizar los datos con Firebase", error);
+    mostrarProgresoFirebase(mensajeErrorFirebase(error), true);
+  }
+}
+
+function obtenerImagenLocal() {
+  const configuracionGuardada = localStorage.getItem(CLAVE_CONFIGURACION);
+  if (!configuracionGuardada) return null;
+  const configuracion = JSON.parse(configuracionGuardada);
+  return configuracion.imageBase64 || null;
+}
+
+function obtenerReferenciaUsuario(uid, coleccion, id) {
+  return firebaseCliente.doc(firebaseCliente.db, "users", uid, coleccion, id);
+}
+
+function obtenerReferenciaColeccionUsuario(uid, coleccion) {
+  return firebaseCliente.collection(firebaseCliente.db, "users", uid, coleccion);
+}
+
+function medirDocumentoFirestore(datos) {
+  const bytes = new TextEncoder().encode(JSON.stringify(datos)).length;
+  if (bytes > 750000) {
+    throw new Error("Un registro excede el tamaño seguro de Firestore. Reduce su contenido o usa una URL para la imagen.");
+  }
+}
+
+function leerArrayLocalParaNube(clave, validarRegistro, nombre) {
+  const almacenado = localStorage.getItem(clave);
+  if (almacenado === null) return [];
+  let registros;
+  try {
+    registros = JSON.parse(almacenado);
+  } catch (error) {
+    throw new Error(`No se puede migrar ${nombre}: el JSON local está dañado. Descarga un respaldo antes de continuar.`);
+  }
+  if (!Array.isArray(registros) || registros.some(registro => !validarRegistro(registro))) {
+    throw new Error(`No se puede migrar ${nombre}: contiene registros con formato inválido. Descarga un respaldo antes de continuar.`);
+  }
+  return registros;
+}
+
+function leerDatosLocalesParaNube() {
+  const configuracionGuardada = localStorage.getItem(CLAVE_CONFIGURACION);
+  let configuracion = null;
+  if (configuracionGuardada !== null) {
+    try {
+      configuracion = JSON.parse(configuracionGuardada);
+    } catch (error) {
+      throw new Error("La configuración local no se puede migrar porque está dañada. Descarga un respaldo antes de continuar.");
+    }
+    if (!configuracion || typeof configuracion !== "object" || Array.isArray(configuracion)) {
+      throw new Error("La configuración local tiene un formato inválido. Descarga un respaldo antes de continuar.");
+    }
+  }
+
+  const equipos = leerArrayLocalParaNube(CLAVE_REGISTRO_EQUIPOS, esRegistroEquipoValido, "el historial de equipos");
+  const revisionesPorClave = new Map();
+  const equiposConIds = equipos.map((registro, indice) => {
+    const revision = (revisionesPorClave.get(registro.clave) || 0) + 1;
+    revisionesPorClave.set(registro.clave, revision);
+    return {
+      ...registro,
+      id: registro.id || `legado:${registro.clave}:${indice}`,
+      revision: Number.isInteger(registro.revision) ? registro.revision : revision
+    };
+  });
+
+  return {
+    configuracion,
+    equipos: equiposConIds,
+    asistencia: leerArrayLocalParaNube(CLAVE_REGISTRO_ASISTENCIA, esRegistroAsistenciaValido, "el historial de asistencia"),
+    evaluacion: leerArrayLocalParaNube(CLAVE_REGISTRO_EVALUACION, esRegistroEvaluacionValido, "el historial de evaluación"),
+    tema: localStorage.getItem("robotica_theme"),
+    fuente: localStorage.getItem("robotica_font")
+  };
+}
+
+function hayDatosLocalesParaNube() {
+  return [
+    CLAVE_CONFIGURACION,
+    CLAVE_REGISTRO_EQUIPOS,
+    CLAVE_REGISTRO_ASISTENCIA,
+    CLAVE_REGISTRO_EVALUACION,
+    "robotica_theme",
+    "robotica_font"
+  ].some(clave => localStorage.getItem(clave) !== null);
+}
+
+function sanitizarConfiguracionParaNube(configuracion) {
+  if (!configuracion) return null;
+  const copia = { ...configuracion };
+  delete copia.imageBase64;
+  return copia;
+}
+
+function prepararRegistroFirestore(registro) {
+  if (!Array.isArray(registro.equipos) || !registro.equipos.some(Array.isArray)) {
+    return registro;
+  }
+  return {
+    ...registro,
+    equipos: registro.equipos.map(miembros => ({ miembros })),
+    formatoEquiposFirestore: "mapa-miembros-v1"
+  };
+}
+
+function restaurarRegistroFirestore(registro) {
+  if (registro.formatoEquiposFirestore !== "mapa-miembros-v1") return registro;
+  if (!Array.isArray(registro.equipos)
+    || registro.equipos.some(equipo =>
+      !equipo
+      || typeof equipo !== "object"
+      || !Array.isArray(equipo.miembros)
+      || equipo.miembros.some(alumno => typeof alumno !== "string")
+    )) {
+    throw new Error("Un registro de equipos en Firebase tiene un formato incompatible.");
+  }
+  const { formatoEquiposFirestore, ...datos } = registro;
+  return { ...datos, equipos: registro.equipos.map(equipo => equipo.miembros) };
+}
+
+async function guardarRegistrosNube(uid, nombreColeccion, registros, obtenerId) {
+  const coleccion = obtenerReferenciaColeccionUsuario(uid, nombreColeccion);
+  for (let inicio = 0; inicio < registros.length; inicio += 400) {
+    const lote = firebaseCliente.writeBatch(firebaseCliente.db);
+    const segmento = registros.slice(inicio, inicio + 400);
+    segmento.forEach(registro => {
+      const id = obtenerId(registro);
+      if (typeof id !== "string" || !id) throw new Error(`Se encontró un registro sin identificador en ${nombreColeccion}.`);
+      const datosFirestore = prepararRegistroFirestore(registro);
+      medirDocumentoFirestore(datosFirestore);
+      lote.set(firebaseCliente.doc(coleccion, encodeURIComponent(id)), datosFirestore);
+    });
+    await lote.commit();
+  }
+}
+
+function limpiarColeccionNube(tipo) {
+  encolarEscrituraNube(async uid => {
+    const coleccion = obtenerReferenciaColeccionUsuario(uid, NOMBRES_COLECCIONES_NUBE[tipo]);
+    const documentos = (await firebaseCliente.getDocs(coleccion)).docs;
+    for (let inicio = 0; inicio < documentos.length; inicio += 400) {
+      const lote = firebaseCliente.writeBatch(firebaseCliente.db);
+      documentos.slice(inicio, inicio + 400).forEach(documento => lote.delete(documento.ref));
+      await lote.commit();
+    }
+  });
+}
+
+async function subirDatosLocalesNube(uid, datos = leerDatosLocalesParaNube()) {
+  if (datos.configuracion) {
+    const configuracionNube = sanitizarConfiguracionParaNube(datos.configuracion);
+    medirDocumentoFirestore(configuracionNube);
+    await firebaseCliente.setDoc(
+      obtenerReferenciaUsuario(uid, "settings", "main"),
+      { value: configuracionNube, updatedAt: firebaseCliente.serverTimestamp() }
+    );
+  }
+  await guardarRegistrosNube(uid, NOMBRES_COLECCIONES_NUBE.equipos, datos.equipos, registro => registro.id);
+  await guardarRegistrosNube(uid, NOMBRES_COLECCIONES_NUBE.asistencia, datos.asistencia, registro => registro.clave);
+  await guardarRegistrosNube(uid, NOMBRES_COLECCIONES_NUBE.evaluacion, datos.evaluacion, registro => registro.clave);
+  if (datos.tema !== null) {
+    await firebaseCliente.setDoc(
+      obtenerReferenciaUsuario(uid, "preferences", "theme"),
+      { value: datos.tema, updatedAt: firebaseCliente.serverTimestamp() }
+    );
+  }
+  if (datos.fuente !== null) {
+    await firebaseCliente.setDoc(
+      obtenerReferenciaUsuario(uid, "preferences", "font"),
+      { value: datos.fuente, updatedAt: firebaseCliente.serverTimestamp() }
+    );
+  }
+  await firebaseCliente.setDoc(
+    obtenerReferenciaUsuario(uid, "metadata", "sync"),
+    { initialized: true, updatedAt: firebaseCliente.serverTimestamp() }
+  );
+}
+
+async function obtenerDatosNube(uid) {
+  const [configuracion, equipos, asistencia, evaluacion, tema, fuente] = await Promise.all([
+    firebaseCliente.getDoc(obtenerReferenciaUsuario(uid, "settings", "main")),
+    firebaseCliente.getDocs(obtenerReferenciaColeccionUsuario(uid, NOMBRES_COLECCIONES_NUBE.equipos)),
+    firebaseCliente.getDocs(obtenerReferenciaColeccionUsuario(uid, NOMBRES_COLECCIONES_NUBE.asistencia)),
+    firebaseCliente.getDocs(obtenerReferenciaColeccionUsuario(uid, NOMBRES_COLECCIONES_NUBE.evaluacion)),
+    firebaseCliente.getDoc(obtenerReferenciaUsuario(uid, "preferences", "theme")),
+    firebaseCliente.getDoc(obtenerReferenciaUsuario(uid, "preferences", "font"))
+  ]);
+  const registros = snapshot => snapshot.docs.map(documento =>
+    restaurarRegistroFirestore(documento.data())
+  );
+  return {
+    configuracion: configuracion.exists() ? configuracion.data().value : null,
+    equipos: registros(equipos),
+    asistencia: registros(asistencia),
+    evaluacion: registros(evaluacion),
+    tema: tema.exists() ? tema.data().value : null,
+    fuente: fuente.exists() ? fuente.data().value : null
+  };
+}
+
+function validarDatosNube(datos) {
+  if (datos.configuracion !== null
+    && (!datos.configuracion || typeof datos.configuracion !== "object" || Array.isArray(datos.configuracion))) {
+    throw new Error("La configuración de Firebase tiene un formato inválido. No se modificaron los datos locales.");
+  }
+  if (datos.equipos.some(registro => !esRegistroEquipoValido(registro))
+    || datos.asistencia.some(registro => !esRegistroAsistenciaValido(registro))
+    || datos.evaluacion.some(registro => !esRegistroEvaluacionValido(registro))) {
+    throw new Error("Firebase contiene registros con formato inválido. No se modificaron los datos locales.");
+  }
+  if ((datos.tema !== null && typeof datos.tema !== "string")
+    || (datos.fuente !== null && typeof datos.fuente !== "string")) {
+    throw new Error("Las preferencias de Firebase tienen un formato inválido. No se modificaron los datos locales.");
+  }
+}
+
+function aplicarDatosNubeEnLocal(datos) {
+  validarDatosNube(datos);
+  const imagenLocal = obtenerImagenLocal();
+
+  if (datos.configuracion) {
+    const configuracion = { ...datos.configuracion };
+    if (imagenLocal) configuracion.imageBase64 = imagenLocal;
+    localStorage.setItem(CLAVE_CONFIGURACION, JSON.stringify(configuracion));
+  } else {
+    localStorage.removeItem(CLAVE_CONFIGURACION);
+  }
+  const historiales = [
+    [CLAVE_REGISTRO_EQUIPOS, datos.equipos],
+    [CLAVE_REGISTRO_ASISTENCIA, datos.asistencia],
+    [CLAVE_REGISTRO_EVALUACION, datos.evaluacion]
+  ];
+  historiales.forEach(([clave, registros]) => {
+    if (registros.length) localStorage.setItem(clave, JSON.stringify(registros));
+    else localStorage.removeItem(clave);
+  });
+  if (datos.tema) localStorage.setItem("robotica_theme", datos.tema);
+  else localStorage.removeItem("robotica_theme");
+  if (datos.fuente) localStorage.setItem("robotica_font", datos.fuente);
+  else localStorage.removeItem("robotica_font");
+}
+
+async function sincronizarDatosInicialesFirebase(user) {
+  const referenciaMeta = obtenerReferenciaUsuario(user.uid, "metadata", "sync");
+  const meta = await firebaseCliente.getDoc(referenciaMeta);
+  const localExiste = hayDatosLocalesParaNube();
+  const marcaLocal = localStorage.getItem(CLAVE_USUARIO_FIREBASE);
+  const cambiosPendientes = localStorage.getItem(CLAVE_CAMBIOS_PENDIENTES_FIREBASE) === user.uid;
+
+  if (!meta.exists()) {
+    await subirDatosLocalesNube(user.uid);
+  } else if (cambiosPendientes && localExiste) {
+    const recuperarLocales = window.confirm(
+      "Este navegador tiene cambios que no alcanzaron a sincronizarse. Aceptar vuelve a subir sus datos y combina los historiales; en registros repetidos, prevalece este navegador. Cancelar descarta esos cambios locales y carga Firebase. Descarga un respaldo si no estás seguro."
+    );
+    if (recuperarLocales) await subirDatosLocalesNube(user.uid);
+  } else if (marcaLocal !== user.uid && localExiste) {
+    const nube = await obtenerDatosNube(user.uid);
+    const nubeTieneDatos = Boolean(
+      nube.configuracion || nube.equipos.length || nube.asistencia.length
+      || nube.evaluacion.length || nube.tema || nube.fuente
+    );
+    if (!nubeTieneDatos) {
+      await subirDatosLocalesNube(user.uid);
+    } else {
+      const fusionarLocales = window.confirm(
+        "Hay datos en este navegador y en Firebase. Aceptar combina los historiales y deja la configuración de este navegador como la principal; si un registro tiene la misma clave, prevalece el local. Cancelar carga Firebase y reemplaza los datos locales. Descarga un respaldo antes de continuar si no estás seguro."
+      );
+      if (fusionarLocales) await subirDatosLocalesNube(user.uid);
+    }
+  }
+
+  const datosNube = await obtenerDatosNube(user.uid);
+  aplicarDatosNubeEnLocal(datosNube);
+  localStorage.setItem(CLAVE_USUARIO_FIREBASE, user.uid);
+  localStorage.removeItem(CLAVE_CAMBIOS_PENDIENTES_FIREBASE);
+}
+
+function descargarRespaldoLocal() {
+  const claves = [
+    CLAVE_CONFIGURACION,
+    CLAVE_REGISTRO_EQUIPOS,
+    CLAVE_REGISTRO_ASISTENCIA,
+    CLAVE_REGISTRO_EVALUACION,
+    "robotica_theme",
+    "robotica_font"
+  ];
+  const respaldo = {
+    version: 1,
+    exportadoEn: new Date().toISOString(),
+    datos: Object.fromEntries(claves.map(clave => [clave, localStorage.getItem(clave)]))
+  };
+  const archivo = new Blob([JSON.stringify(respaldo, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(archivo);
+  const enlace = document.createElement("a");
+  enlace.href = url;
+  enlace.download = `netica-respaldo-local-${new Date().toISOString().slice(0, 10)}.json`;
+  enlace.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function importarRespaldoLocal(evento) {
+  const input = evento.currentTarget;
+  const archivo = input.files && input.files[0];
+  if (!archivo) return;
+
+  const lector = new FileReader();
+  lector.onload = () => {
+    try {
+      const respaldo = JSON.parse(String(lector.result || ""));
+      if (!respaldo || respaldo.version !== 1 || !respaldo.datos || typeof respaldo.datos !== "object") {
+        throw new Error("El archivo no tiene el formato de respaldo de Nética.");
+      }
+
+      const claves = [
+        CLAVE_CONFIGURACION,
+        CLAVE_REGISTRO_EQUIPOS,
+        CLAVE_REGISTRO_ASISTENCIA,
+        CLAVE_REGISTRO_EVALUACION,
+        "robotica_theme",
+        "robotica_font"
+      ];
+      const valores = new Map();
+      claves.forEach(clave => {
+        const valor = Object.prototype.hasOwnProperty.call(respaldo.datos, clave)
+          ? respaldo.datos[clave]
+          : null;
+        if (valor !== null && typeof valor !== "string") {
+          throw new Error(`El respaldo contiene un valor inválido para ${clave}.`);
+        }
+        valores.set(clave, valor);
+      });
+      const configuracionGuardada = valores.get(CLAVE_CONFIGURACION);
+      if (configuracionGuardada !== null) {
+        const configuracion = JSON.parse(configuracionGuardada);
+        if (!configuracion || typeof configuracion !== "object" || Array.isArray(configuracion)) {
+          throw new Error("El respaldo contiene una configuración inválida.");
+        }
+      }
+      [
+        [CLAVE_REGISTRO_EQUIPOS, esRegistroEquipoValido, "equipos"],
+        [CLAVE_REGISTRO_ASISTENCIA, esRegistroAsistenciaValido, "asistencia"],
+        [CLAVE_REGISTRO_EVALUACION, esRegistroEvaluacionValido, "evaluación"]
+      ].forEach(([clave, validar, nombre]) => {
+        const almacenado = valores.get(clave);
+        if (almacenado === null) return;
+        const registros = JSON.parse(almacenado);
+        if (!Array.isArray(registros) || registros.some(registro => !validar(registro))) {
+          throw new Error(`El respaldo contiene un historial de ${nombre} inválido.`);
+        }
+      });
+
+      const respaldosAnteriores = new Map(claves.map(clave => [clave, localStorage.getItem(clave)]));
+      if (hayDatosLocalesParaNube() && !window.confirm(
+        "Este navegador ya tiene datos. Importar el respaldo los reemplazará localmente. Descarga primero otro respaldo si quieres conservarlos. ¿Continuar?"
+      )) return;
+
+      try {
+        valores.forEach((valor, clave) => {
+          if (valor === null) localStorage.removeItem(clave);
+          else localStorage.setItem(clave, valor);
+        });
+      } catch (error) {
+        respaldosAnteriores.forEach((valor, clave) => {
+          if (valor === null) localStorage.removeItem(clave);
+          else localStorage.setItem(clave, valor);
+        });
+        throw new Error("No hubo espacio suficiente para importar el respaldo. No se aplicaron los cambios.");
+      }
+      const uidAnterior = localStorage.getItem(CLAVE_USUARIO_FIREBASE);
+      if (uidAnterior) localStorage.setItem(CLAVE_CAMBIOS_PENDIENTES_FIREBASE, uidAnterior);
+      document.getElementById("firebase-auth-message").textContent =
+        "Respaldo importado en este navegador. Inicia sesión para sincronizarlo con Firebase.";
+    } catch (error) {
+      console.error("No se pudo importar el respaldo local", error);
+      document.getElementById("firebase-auth-message").textContent = error.message;
+    } finally {
+      input.value = "";
+    }
+  };
+  lector.onerror = () => {
+    console.error("No se pudo leer el archivo de respaldo", lector.error);
+    document.getElementById("firebase-auth-message").textContent = "No se pudo leer el archivo de respaldo.";
+    input.value = "";
+  };
+  lector.readAsText(archivo, "UTF-8");
+}
+
+function encolarEscrituraNube(operacion) {
+  if (!sincronizacionNubeLista || !usuarioFirebase) return;
+  const uid = usuarioFirebase.uid;
+  escriturasNubePendientes += 1;
+  try {
+    localStorage.setItem(CLAVE_CAMBIOS_PENDIENTES_FIREBASE, uid);
+  } catch (error) {
+    console.error("No se pudo marcar el cambio local pendiente de sincronización", error);
+  }
+  colaEscriturasNube = colaEscriturasNube.then(async () => {
+    if (usuarioFirebase && usuarioFirebase.uid === uid) actualizarEstadoNube("Sincronizando...");
+    try {
+      await operacion(uid);
+    } catch (error) {
+      console.error("No se pudo guardar un cambio en Firebase", error);
+      operacionesNubeFallidas.push(operacion);
+      actualizarEstadoNube("Hay cambios guardados solo en este navegador", true);
+    } finally {
+      escriturasNubePendientes -= 1;
+      if (escriturasNubePendientes === 0 && operacionesNubeFallidas.length === 0) {
+        localStorage.removeItem(CLAVE_CAMBIOS_PENDIENTES_FIREBASE);
+        if (usuarioFirebase && usuarioFirebase.uid === uid) actualizarEstadoNube("Sincronizado con Firebase");
+      }
+    }
+  });
+}
+
+function guardarRegistroEnNube(tipo, id, registro) {
+  if (!id) return;
+  encolarEscrituraNube(async uid => {
+    const datosFirestore = prepararRegistroFirestore(registro);
+    medirDocumentoFirestore(datosFirestore);
+    await firebaseCliente.setDoc(
+      firebaseCliente.doc(
+        obtenerReferenciaColeccionUsuario(uid, NOMBRES_COLECCIONES_NUBE[tipo]),
+        encodeURIComponent(String(id))
+      ),
+      datosFirestore
+    );
+  });
+}
+
+function eliminarRegistroDeNube(tipo, id) {
+  if (!id) return;
+  encolarEscrituraNube(async uid => {
+    await firebaseCliente.deleteDoc(
+      firebaseCliente.doc(
+        obtenerReferenciaColeccionUsuario(uid, NOMBRES_COLECCIONES_NUBE[tipo]),
+        encodeURIComponent(String(id))
+      )
+    );
+  });
+}
+
+function guardarConfiguracionEnNube() {
+  const almacenada = localStorage.getItem(CLAVE_CONFIGURACION);
+  if (!almacenada) return;
+  let configuracion;
+  try {
+    configuracion = sanitizarConfiguracionParaNube(JSON.parse(almacenada));
+  } catch (error) {
+    console.error("No se pudo preparar la configuración para Firebase", error);
+    actualizarEstadoNube("No se pudo preparar la configuración para sincronizar", true);
+    return;
+  }
+  encolarEscrituraNube(async uid => {
+    const datos = { value: configuracion, updatedAt: firebaseCliente.serverTimestamp() };
+    medirDocumentoFirestore(datos);
+    await firebaseCliente.setDoc(obtenerReferenciaUsuario(uid, "settings", "main"), datos);
+  });
+}
+
+function guardarPreferenciaEnNube(nombre, valor) {
+  encolarEscrituraNube(async uid => {
+    await firebaseCliente.setDoc(
+      obtenerReferenciaUsuario(uid, "preferences", nombre),
+      { value: valor, updatedAt: firebaseCliente.serverTimestamp() }
+    );
+  });
+}
+
+function reintentarEscriturasFirebase() {
+  const operaciones = operacionesNubeFallidas;
+  operacionesNubeFallidas = [];
+  if (!operaciones.length) return;
+  operaciones.forEach(operacion => encolarEscrituraNube(operacion));
+}
+
+async function cerrarSesionFirebase() {
+  if (!firebaseCliente) return;
+  if (operacionesNubeFallidas.length && !window.confirm(
+    "Hay cambios que no llegaron a Firebase. Si cierras sesión, podrás intentar recuperarlos la próxima vez que inicies sesión en este navegador. ¿Cerrar sesión?"
+  )) return;
+  try {
+    await colaEscriturasNube;
+    await firebaseCliente.signOut(firebaseCliente.auth);
+  } catch (error) {
+    console.error("No se pudo cerrar la sesión de Firebase", error);
+    actualizarEstadoNube("No se pudo cerrar la sesión", true);
+  }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  prepararAccesoFirebase();
+  document.getElementById("cloud-retry").addEventListener("click", reintentarEscriturasFirebase);
 });
 
 function actualizarReloj() {
@@ -651,6 +1305,7 @@ function guardarRegistroEquipos(registro) {
 
   try {
     localStorage.setItem(CLAVE_REGISTRO_EQUIPOS, JSON.stringify(historialEquipos));
+    guardarRegistroEnNube("equipos", registro.id || registro.clave, registro);
     return true;
   } catch (e) {
     historialEquipos = historialAnterior;
@@ -1189,6 +1844,7 @@ function eliminarRegistroEquipo(id) {
     alert("No se pudo eliminar el registro. Revisa el espacio disponible del navegador.");
     return;
   }
+  eliminarRegistroDeNube("equipos", id);
 
   if (claveSesionEquipos === registro.clave && registroEquiposActualId === id) {
     cargarEquiposSesionActual();
@@ -1784,6 +2440,9 @@ function reiniciarCicloEscolar() {
     return;
   }
 
+  limpiarColeccionNube("equipos");
+  limpiarColeccionNube("asistencia");
+  limpiarColeccionNube("evaluacion");
   asistenciaActual = new Map();
   asistenciaTomada = false;
   resultadosEquiposActuales = new Map();
@@ -2447,6 +3106,7 @@ function guardarRegistroEvaluacion(
 
   try {
     localStorage.setItem(CLAVE_REGISTRO_EVALUACION, JSON.stringify(historialEvaluacion));
+    guardarRegistroEnNube("evaluacion", registro.clave, registro);
     return true;
   } catch (e) {
     historialEvaluacion = historialAnterior;
@@ -2801,6 +3461,7 @@ function guardarRegistroAsistencia(registro) {
 
   try {
     localStorage.setItem(CLAVE_REGISTRO_ASISTENCIA, JSON.stringify(historialAsistencia));
+    guardarRegistroEnNube("asistencia", registro.clave, registro);
     return true;
   } catch (e) {
     historialAsistencia = historialAnterior;
@@ -2969,12 +3630,14 @@ function cambiarPaleta(themeClass) {
   temaActual = themeClass;
   actualizarClasesBody();
   localStorage.setItem("robotica_theme", themeClass);
+  guardarPreferenciaEnNube("theme", themeClass);
 }
 
 function cambiarFuente(fontClass) {
   fuenteActual = fontClass;
   actualizarClasesBody();
   localStorage.setItem("robotica_font", fontClass);
+  guardarPreferenciaEnNube("font", fontClass);
 }
 
 function actualizarClasesBody() {
@@ -3509,7 +4172,8 @@ function guardarEnLocalStorage() {
     theme: temaActual,
     font: fuenteActual
   };
-  localStorage.setItem("robotica_config", JSON.stringify(config));
+  localStorage.setItem(CLAVE_CONFIGURACION, JSON.stringify(config));
+  guardarConfiguracionEnNube();
 }
 
 function cargarConfiguracionGuardada() {
@@ -3610,6 +4274,17 @@ function cargarConfiguracionGuardada() {
       if (config.font) {
         fuenteActual = config.font;
         document.getElementById("select-font").value = config.font;
+      }
+
+      const temaGuardado = localStorage.getItem("robotica_theme");
+      if (temaGuardado) {
+        temaActual = temaGuardado;
+        document.getElementById("select-palette").value = temaGuardado;
+      }
+      const fuenteGuardada = localStorage.getItem("robotica_font");
+      if (fuenteGuardada) {
+        fuenteActual = fuenteGuardada;
+        document.getElementById("select-font").value = fuenteGuardada;
       }
 
       actualizarClasesBody();

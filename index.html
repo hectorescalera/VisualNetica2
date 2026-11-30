@@ -63,6 +63,9 @@
           <option value="3V_VIE">3° V (12:40 PM - 02:00 PM)</option>
         </optgroup>
       </select>
+      <span class="cloud-sync-status" id="cloud-sync-status" role="status" aria-live="polite"></span>
+      <button type="button" class="btn-close hidden" id="cloud-retry" onclick="reintentarEscriturasFirebase()">Reintentar</button>
+      <button type="button" class="btn-close firebase-signout-button" id="firebase-signout" onclick="cerrarSesionFirebase()">Salir</button>
       <button class="btn-icon-only" onclick="abrirModalConfig()" title="Configuración">⚙️</button>
     </div>
   </header>
@@ -383,6 +386,33 @@
     </div>
   </div>
 
+  <div class="modal-overlay firebase-auth-overlay" id="firebase-auth-overlay" role="dialog" aria-modal="true" aria-labelledby="firebase-auth-title">
+    <form class="modal-content firebase-auth-content" id="firebase-auth-form" autocomplete="on">
+      <h1 id="firebase-auth-title">Nética · Acceso</h1>
+      <p>Inicia sesión con la misma cuenta en tus computadoras para compartir tus datos.</p>
+      <p class="firebase-auth-guidance">La primera vez, usa aquí la computadora que tiene tus datos actuales. Se guardarán en Firebase.</p>
+      <label for="firebase-email">Correo electrónico</label>
+      <input id="firebase-email" name="email" type="email" autocomplete="email" required>
+      <label for="firebase-password">Contraseña</label>
+      <input id="firebase-password" name="password" type="password" autocomplete="current-password" minlength="6" required>
+      <div class="firebase-auth-actions">
+        <button class="btn-save" id="firebase-auth-submit" type="submit">Iniciar sesión</button>
+        <button class="btn-close" id="firebase-auth-toggle" type="button">Crear cuenta</button>
+      </div>
+      <button class="btn-secondary" id="firebase-backup-local" type="button">Descargar respaldo de este navegador</button>
+      <button class="btn-secondary" id="firebase-import-backup" type="button">Importar respaldo JSON</button>
+      <input class="hidden" id="firebase-backup-file" type="file" accept=".json,application/json">
+      <p class="firebase-auth-message" id="firebase-auth-message" role="status" aria-live="polite"></p>
+    </form>
+    <div class="modal-content firebase-auth-content hidden" id="firebase-auth-progress" role="status" aria-live="polite">
+      <h1>Nética · Sincronización</h1>
+      <p id="firebase-auth-progress-message">Conectando con Firebase...</p>
+      <button class="btn-secondary hidden" id="firebase-progress-retry" type="button">Reintentar</button>
+      <button class="btn-close hidden" id="firebase-progress-signout" type="button">Cerrar sesión</button>
+    </div>
+  </div>
+
+  <script type="module" src="firebase.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

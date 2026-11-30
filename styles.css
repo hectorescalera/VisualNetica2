@@ -205,6 +205,20 @@ body:not(.theme-christmas) .christmas-tree {
   align-items: center;
 }
 
+.cloud-sync-status {
+  max-width: 180px;
+  color: var(--text-muted);
+  font-size: 0.7rem;
+}
+
+.cloud-sync-status.sync-error {
+  color: var(--alert-red);
+}
+
+.firebase-signout-button {
+  white-space: nowrap;
+}
+
 select, button, input, textarea {
   font-family: var(--font-main);
   border-radius: 6px;
@@ -1240,6 +1254,60 @@ body.teams-expanded .session-title {
   justify-content: center;
   align-items: center;
   z-index: 999;
+}
+
+.firebase-auth-overlay {
+  z-index: 2000;
+  background: var(--bg-dark);
+}
+
+.firebase-auth-content {
+  width: min(440px, 94vw);
+}
+
+.firebase-auth-content h1 {
+  margin: 0;
+  color: var(--accent-blue);
+  font-size: 1.4rem;
+}
+
+.firebase-auth-content p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.firebase-auth-content label {
+  color: var(--text-main);
+}
+
+.firebase-auth-content input {
+  width: 100%;
+  min-height: 40px;
+}
+
+.firebase-auth-guidance {
+  padding: 10px;
+  border-left: 3px solid var(--accent-blue);
+  background: var(--bg-dark);
+}
+
+.firebase-auth-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.firebase-auth-actions button,
+#firebase-backup-local,
+#firebase-import-backup,
+#firebase-retry-sync,
+#firebase-progress-retry,
+#firebase-progress-signout {
+  min-height: 40px;
+}
+
+.firebase-auth-message {
+  min-height: 1.2em;
 }
 
 .modal-content {
