@@ -537,6 +537,7 @@ select {
 /* ZONA INFERIOR: EQUIPOS DE TRABAJO */
 .teams-section {
   flex-shrink: 0;
+  min-width: 0;
   transition: all 0.3s ease;
 }
 
@@ -673,10 +674,12 @@ select {
 }
 
 .teams-grid {
+  --team-count: 7;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(var(--team-count), minmax(0, 1fr));
   gap: 6px;
   flex: 0 0 auto;
+  min-width: 0;
   align-content: start;
   overflow: visible;
 }
@@ -806,14 +809,23 @@ body.theme-christmas .christmas-lights {
   display: flex;
   align-items: center;
   justify-content: center;
+  min-width: 0;
   font-size: 0.75rem;
   font-weight: 700;
   color: var(--accent-blue);
   margin-bottom: 4px;
   border-bottom: 1px solid var(--card-border);
-  padding-bottom: 3px;
+  padding: 0 34px 3px;
   text-align: center;
   flex-shrink: 0;
+}
+
+.team-title > span:first-child {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .team-result-indicator,
@@ -889,8 +901,9 @@ body.theme-christmas .christmas-lights {
 
 .team-members-list li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 4px;
   min-width: 0;
   font-size: 0.66rem;
@@ -922,7 +935,7 @@ body.theme-christmas .christmas-lights {
 }
 
 .team-member-name {
-  flex: 1 1 auto;
+  flex: 1 1 5rem;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -1025,8 +1038,9 @@ body.theme-christmas .christmas-lights {
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: 3px;
-  margin-left: 3px;
+  gap: 2px;
+  max-width: 100%;
+  margin-left: auto;
 }
 
 .grade-adjustment-pending {
@@ -2026,6 +2040,10 @@ body.teams-expanded .session-title {
 }
 
 @media (max-width: 979px) {
+  .teams-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  }
+
   .top-bar {
     flex-wrap: wrap;
     justify-content: center;
@@ -2206,7 +2224,7 @@ body.teams-expanded .session-title {
   }
 
   .teams-grid {
-    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
   }
 
   .teams-section:not(.collapsed) {
