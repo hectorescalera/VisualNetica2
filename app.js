@@ -256,6 +256,7 @@ function iniciarAplicacionLocal() {
   cargarHistorialEquipos();
   cargarHistorialAsistencia();
   cargarHistorialEvaluacion();
+  recuperarSesionesCerradasEnHistorial();
   cargarConfiguracionGuardada();
   revisarHorarioAutomatico();
   actualizarResumenAsistencia();
@@ -1180,7 +1181,7 @@ function actualizarEquipos(cantidad, conservarAlumnos = true) {
   });
 }
 
-// REGISTRO DE EQUIPOS FIJADOS POR GRUPO Y FECHA
+// REGISTRO DE EQUIPOS POR SESIÓN
 function cargarHistorialEquipos() {
   try {
     const guardado = localStorage.getItem(CLAVE_REGISTRO_EQUIPOS);
@@ -1228,6 +1229,7 @@ function esRegistroEquipoValido(registro) {
     )
     && (registro.id === undefined || typeof registro.id === "string")
     && (registro.revision === undefined || (Number.isInteger(registro.revision) && registro.revision > 0))
+    && (registro.guardadaAlCerrar === undefined || typeof registro.guardadaAlCerrar === "boolean")
     && (registro.evaluacion === undefined || registro.evaluacion === null || esRegistroEvaluacionValido(registro.evaluacion))
     && typeof registro.fijado === "boolean"
     && typeof registro.actualizadoEn === "string";
@@ -1271,8 +1273,8 @@ function obtenerUltimoRegistroEquipo(clave) {
     )[0] || null;
 }
 
-function crearIdSnapshotEquipo() {
-  return `${claveSesionEquipos}#${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+function crearIdSnapshotEquipo(clave = claveSesionEquipos) {
+  return `${clave}#${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 function desfijarSnapshotActual() {
@@ -1313,6 +1315,56 @@ function guardarRegistroEquipos(registro) {
     console.error("No se pudo guardar el registro de equipos", e);
     alert("No se pudieron guardar los equipos. Revisa el espacio disponible del navegador.");
     return false;
+  }
+}
+
+function guardarSnapshotSesionEnHistorial(evaluacion) {
+  if (!evaluacion || evaluacion.cerrada !== true) return false;
+
+  const equipos = evaluacion.equipos.map(miembros => [...miembros]);
+  const registroActual = obtenerUltimoRegistroEquipo(evaluacion.clave);
+  const equiposCoinciden = registroActual
+    && registroActual.cantidadEquipos === evaluacion.cantidadEquipos
+    && registroActual.equipos.length === equipos.length
+    && registroActual.equipos.every((miembros, indice) =>
+      miembros.length === equipos[indice].length
+      && miembros.every((alumno, indiceAlumno) => alumno === equipos[indice][indiceAlumno])
+    );
+  if (equiposCoinciden && registroActual.guardadaAlCerrar) return true;
+
+  const revision = historialEquipos
+    .filter(item => item.clave === evaluacion.clave)
+    .reduce((maxima, item) => Math.max(maxima, Number(item.revision) || 0), 0);
+  const registro = {
+    ...(equiposCoinciden ? registroActual : {}),
+    id: equiposCoinciden ? registroActual.id : crearIdSnapshotEquipo(evaluacion.clave),
+    clave: evaluacion.clave,
+    revision: equiposCoinciden ? registroActual.revision || revision || 1 : revision + 1,
+    grupoId: evaluacion.grupoId,
+    grupoNombre: evaluacion.grupoNombre,
+    dia: evaluacion.dia,
+    fecha: evaluacion.fecha,
+    inicio: evaluacion.inicio,
+    fin: evaluacion.fin,
+    cantidadEquipos: evaluacion.cantidadEquipos,
+    equipos,
+    evaluacion,
+    fijado: equiposCoinciden ? registroActual.fijado : false,
+    guardadaAlCerrar: true,
+    actualizadoEn: new Date().toISOString()
+  };
+
+  return guardarRegistroEquipos(registro);
+}
+
+function recuperarSesionesCerradasEnHistorial() {
+  for (const evaluacion of historialEvaluacion) {
+    if (evaluacion.cerrada !== true) continue;
+    if (evaluacion.clave !== `${evaluacion.grupoId}|${evaluacion.fecha}`) {
+      console.error("Se omitió una sesión cerrada con clave incompatible en el historial.");
+      continue;
+    }
+    if (!guardarSnapshotSesionEnHistorial(evaluacion)) break;
   }
 }
 
@@ -1658,7 +1710,14 @@ function renderizarHistorialEquipos() {
     const version = document.createElement("span");
     const esVersionActual = ultimoRegistro && ultimoRegistro.id === registro.id;
     version.className = "team-history-version";
-    version.innerText = `${esVersionActual ? (registro.fijado ? "Actual" : "Desfijada") : "Anterior"} · v${registro.revision || 1}`;
+    const estadoVersion = registro.guardadaAlCerrar
+      ? esVersionActual
+        ? (registro.fijado ? "Cierre · fijada" : "Cierre")
+        : "Cierre anterior"
+      : esVersionActual
+        ? (registro.fijado ? "Actual" : "Desfijada")
+        : "Anterior";
+    version.innerText = `${estadoVersion} · v${registro.revision || 1}`;
     const botonDescarga = document.createElement("button");
     botonDescarga.type = "button";
     botonDescarga.className = "btn-secondary team-history-download";
@@ -3274,6 +3333,8 @@ function cerrarSesionActual(motivoCierre = "manual") {
     true,
     motivoCierre
   )) return false;
+  const evaluacionCerrada = historialEvaluacion.find(item => item.clave === claveSesionEquipos);
+  if (!guardarSnapshotSesionEnHistorial(evaluacionCerrada)) return false;
 
   sesionCerrada = true;
   sesionCierreIntentada = true;
@@ -3285,7 +3346,7 @@ function cerrarSesionActual(motivoCierre = "manual") {
   document.getElementById("session-end-notice").classList.add("hidden");
   actualizarControlesEvaluacion();
   actualizarResumenAsistencia();
-  actualizarEstadoEquipos("Sesión cerrada. Los registros anteriores se administran desde el historial.");
+  actualizarEstadoEquipos("Sesión cerrada y guardada en el historial. Administra este registro desde ahí.");
   mostrarEquipos(equiposActuales);
   return true;
 }
