@@ -1372,14 +1372,12 @@ function actualizarEstadoEquipos(mensaje) {
   const estado = document.getElementById("teams-assignment-status");
   estado.innerText = sesionSoloLectura ? mensajeSesionSoloLectura() : mensaje;
   estado.classList.toggle("is-pinned", equiposActualesFijados);
-  document.getElementById("btn-random-teams").disabled = !claveSesionEquipos || sesionSoloLectura;
+  document.getElementById("btn-random-teams").disabled =
+    !claveSesionEquipos || sesionSoloLectura || equiposActualesFijados;
   document.getElementById("btn-fix-teams").disabled =
     !claveSesionEquipos || sesionSoloLectura || equiposActualesFijados || !equiposActuales.some(equipo => equipo.length > 0);
-  const registroSesion = obtenerUltimoRegistroEquipo(claveSesionEquipos);
   document.getElementById("btn-reset-teams").disabled =
-    !claveSesionEquipos || sesionSoloLectura
-    || (!equiposActualesFijados && !equiposActuales.some(equipo => equipo.length > 0)
-      && !(registroSesion && registroSesion.fijado));
+    !claveSesionEquipos || sesionSoloLectura || !equiposActualesFijados;
 }
 
 function mensajeSesionSoloLectura() {
@@ -1446,7 +1444,7 @@ function mostrarEquipos(equipos) {
       if (nombre !== "Sin asignar" && permiteAcomodar) {
         li.draggable = true;
         li.classList.add("team-member-draggable");
-        li.title = "Arrastra a otro equipo antes de fijar la combinación";
+        li.title = "Arrastra a otro equipo para ajustar la combinación";
         li.addEventListener("dragstart", event => {
           if (!puedeAcomodarEquiposManualmente()) {
             event.preventDefault();
@@ -1488,7 +1486,6 @@ function puedeAcomodarEquiposManualmente() {
     claveSesionEquipos
     && !sesionSoloLectura
     && !equiposActualesFijados
-    && resultadosEquiposActuales.size === 0
   );
 }
 
@@ -1502,8 +1499,14 @@ function moverAlumnoEntreEquipos(indiceOrigen, indiceDestino, alumno) {
 
   equipoOrigen.splice(indiceAlumno, 1);
   equipoDestino.push(alumno);
+  if (!guardarSnapshotEvaluacionSiExiste()) {
+    equipoDestino.pop();
+    equipoOrigen.splice(indiceAlumno, 0, alumno);
+    mostrarEquipos(equiposActuales);
+    return;
+  }
   mostrarEquipos(equiposActuales);
-  actualizarEstadoEquipos("Alumno movido. Puedes seguir ajustando los equipos y fijarlos cuando termines.");
+  actualizarEstadoEquipos("Alumno movido. Puedes seguir ajustando los equipos y volver a fijarlos cuando termines.");
 }
 
 function fijarEquiposActuales() {
@@ -1551,39 +1554,14 @@ function fijarEquiposActuales() {
   renderizarHistorialEquipos();
 }
 
-function reiniciarEquiposSesion() {
+function desfijarEquiposSesion() {
   if (sesionSoloLectura) {
     alert("Este horario ya pasó. Administra sus registros desde el historial de equipos.");
     return;
   }
-  if (!claveSesionEquipos) return;
-
-  const registro = obtenerUltimoRegistroEquipo(claveSesionEquipos);
-  if (registro && registro.fijado) {
-    const registroReiniciado = {
-      ...registro,
-      fijado: false,
-      evaluacion: historialEvaluacion.find(item => item.clave === claveSesionEquipos) || registro.evaluacion || null
-    };
-    if (!guardarRegistroEquipos(registroReiniciado)) return;
-    equiposActualesFijados = false;
-    registroEquiposActualId = null;
-  }
-
-  if (!reiniciarResultadosEquiposEvaluacion()) {
-    actualizarEstadoEquipos("La combinación anterior se conservó en el historial, pero no se pudo reiniciar la evaluación.");
-    return;
-  }
-  equiposActuales = [];
-  equiposActualesFijados = false;
-  registroEquiposActualId = null;
-  mostrarEquipos([]);
-  guardarSnapshotEvaluacionSiExiste();
-  actualizarEstadoEquipos(
-    registro
-      ? "Equipos reiniciados para esta sesión. El registro anterior sigue en el historial."
-      : "Sorteo reiniciado. Puedes generar y fijar una combinación nueva."
-  );
+  if (!claveSesionEquipos || !equiposActualesFijados || !desfijarSnapshotActual()) return;
+  mostrarEquipos(equiposActuales);
+  actualizarEstadoEquipos("Equipos desfijados. Puedes mover alumnos entre equipos y volver a fijarlos cuando termines.");
   renderizarHistorialEquipos();
 }
 
@@ -3616,6 +3594,10 @@ function generarEquiposAleatorios() {
     alert("Este horario ya pasó. Para cambiar este registro, edítalo desde el historial de equipos.");
     return;
   }
+  if (equiposActualesFijados) {
+    alert("Desfija los equipos antes de sortear una nueva distribución.");
+    return;
+  }
   if (!grupoActivoKey || !claveSesionEquipos) {
     alert("Selecciona un grupo antes de sortear los equipos.");
     return;
@@ -3634,7 +3616,6 @@ function generarEquiposAleatorios() {
     [alumnos[i], alumnos[j]] = [alumnos[j], alumnos[i]];
   }
 
-  if (equiposActualesFijados && !desfijarSnapshotActual()) return;
   if (!reiniciarResultadosEquiposEvaluacion()) return;
   const equipos = Array.from({ length: cantidadEquipos }, () => []);
   alumnos.forEach((alumno, index) => equipos[index % cantidadEquipos].push(alumno));
