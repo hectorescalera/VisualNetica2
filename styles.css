@@ -674,7 +674,7 @@ select {
 
 .teams-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 6px;
   flex: 0 0 auto;
   align-content: start;
@@ -922,6 +922,7 @@ body.theme-christmas .christmas-lights {
 }
 
 .team-member-name {
+  flex: 1 1 auto;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -2205,7 +2206,7 @@ body.teams-expanded .session-title {
   }
 
   .teams-grid {
-    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   }
 
   .teams-section:not(.collapsed) {
