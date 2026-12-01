@@ -393,29 +393,53 @@ function sanitizarConfiguracionParaNube(configuracion) {
 }
 
 function prepararRegistroFirestore(registro) {
-  if (!Array.isArray(registro.equipos) || !registro.equipos.some(Array.isArray)) {
+  const tieneEquiposAnidados = equipos => Array.isArray(equipos) && equipos.some(Array.isArray);
+  const evaluacion = registro.evaluacion;
+  const evaluacionConEquipos = evaluacion
+    && tieneEquiposAnidados(evaluacion.equipos);
+  if (!tieneEquiposAnidados(registro.equipos) && !evaluacionConEquipos) {
     return registro;
   }
+
+  const convertirEquipos = equipos => equipos.map(miembros => ({ miembros }));
   return {
     ...registro,
-    equipos: registro.equipos.map(miembros => ({ miembros })),
-    formatoEquiposFirestore: "mapa-miembros-v1"
+    ...(tieneEquiposAnidados(registro.equipos) && { equipos: convertirEquipos(registro.equipos) }),
+    ...(evaluacionConEquipos && {
+      evaluacion: { ...evaluacion, equipos: convertirEquipos(evaluacion.equipos) }
+    }),
+    formatoEquiposFirestore: "mapa-miembros-v2"
   };
 }
 
 function restaurarRegistroFirestore(registro) {
-  if (registro.formatoEquiposFirestore !== "mapa-miembros-v1") return registro;
-  if (!Array.isArray(registro.equipos)
-    || registro.equipos.some(equipo =>
+  if (!["mapa-miembros-v1", "mapa-miembros-v2"].includes(registro.formatoEquiposFirestore)) return registro;
+  const restaurarEquipos = equipos => {
+    if (!Array.isArray(equipos)
+      || equipos.some(equipo =>
       !equipo
       || typeof equipo !== "object"
       || !Array.isArray(equipo.miembros)
       || equipo.miembros.some(alumno => typeof alumno !== "string")
-    )) {
+      )) {
+      throw new Error("Un registro de equipos en Firebase tiene un formato incompatible.");
+    }
+    return equipos.map(equipo => equipo.miembros);
+  };
+  if (!Array.isArray(registro.equipos) && registro.formatoEquiposFirestore === "mapa-miembros-v1") {
     throw new Error("Un registro de equipos en Firebase tiene un formato incompatible.");
   }
   const { formatoEquiposFirestore, ...datos } = registro;
-  return { ...datos, equipos: registro.equipos.map(equipo => equipo.miembros) };
+  if (Array.isArray(registro.equipos)) datos.equipos = restaurarEquipos(registro.equipos);
+  if (formatoEquiposFirestore === "mapa-miembros-v2"
+    && registro.evaluacion
+    && Array.isArray(registro.evaluacion.equipos)) {
+    datos.evaluacion = {
+      ...registro.evaluacion,
+      equipos: restaurarEquipos(registro.evaluacion.equipos)
+    };
+  }
+  return datos;
 }
 
 async function guardarRegistrosNube(uid, nombreColeccion, registros, obtenerId) {
