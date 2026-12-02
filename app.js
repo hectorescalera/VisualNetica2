@@ -988,6 +988,16 @@ function aplicarCambioGrupo(grupoKey, seleccionManual = false) {
   document.getElementById("end-time").innerText = formatearHoraCorta(horaFinClase);
 
   actualizarReloj();
+
+  if (
+    !seleccionManual
+    && !sesionSoloLectura
+    && !equiposActualesFijados
+    && ahora >= horaInicioClase
+    && ahora < horaFinClase
+  ) {
+    generarEquiposAleatorios();
+  }
 }
 
 function crearFechaHorario(fecha, hora) {
