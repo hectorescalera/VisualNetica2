@@ -142,8 +142,20 @@ body {
   display: flex;
   align-items: center;
   gap: 12px;
+  min-width: 0;
   font-weight: 700;
   font-size: 1.25rem;
+}
+
+.school-logo {
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  padding: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  border-radius: 5px;
+  background: #fff;
+  object-fit: contain;
 }
 
 #school-name {
@@ -2009,6 +2021,11 @@ body.teams-expanded .session-title {
     font-size: 1rem;
   }
 
+  .badge {
+    padding: 3px 6px;
+    font-size: 1rem;
+  }
+
   .brand-acronym {
     padding: 3px 6px;
     font-size: 1rem;
@@ -2121,12 +2138,19 @@ body.teams-expanded .session-title {
 
   .brand-zone {
     flex-wrap: wrap;
+    justify-content: center;
     gap: 6px;
   }
 
+  .badge {
+    white-space: nowrap;
+  }
+
   #school-name {
+    min-width: 0;
     white-space: normal;
     text-align: center;
+    overflow-wrap: anywhere;
   }
 
   .controls-zone {
@@ -2326,5 +2350,24 @@ body.teams-expanded .session-title {
   .christmas-decorations span,
   .christmas-lights span {
     animation: none;
+  }
+}
+
+@media (max-width: 390px) {
+  .brand-zone {
+    gap: 4px;
+  }
+
+  #school-name {
+    font-size: 0.9rem;
+  }
+
+  .brand-acronym {
+    padding: 3px 5px;
+    font-size: 0.85rem;
+  }
+
+  .top-bar {
+    padding: 8px;
   }
 }

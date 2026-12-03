@@ -1,7 +1,7 @@
 {
   "id": "./",
-  "name": "Nética - Dashboard de Robótica",
-  "short_name": "Nética",
+  "name": "I.A. NéticaAula",
+  "short_name": "I.A. NéticaAula",
   "description": "Plataforma educativa de robótica y organización de equipos.",
   "start_url": "./",
   "scope": "./",
@@ -18,6 +18,12 @@
       "src": "icons/netica-512.png",
       "sizes": "512x512",
       "type": "image/png"
+    },
+    {
+      "src": "icons/netica-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }
