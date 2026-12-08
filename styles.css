@@ -127,7 +127,10 @@ body {
 
 /* ENCABEZADO */
 .top-bar {
-  display: flex;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  grid-template-areas: "brand quote controls";
+  gap: 8px 16px;
   justify-content: space-between;
   align-items: center;
   background: var(--card-bg);
@@ -139,6 +142,7 @@ body {
 }
 
 .brand-zone {
+  grid-area: brand;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -211,20 +215,80 @@ body:not(.theme-christmas) .christmas-tree {
   letter-spacing: 0.3px;
 }
 
+.quote-zone {
+  grid-area: quote;
+  min-width: 0;
+}
+
 .controls-zone {
+  grid-area: controls;
   display: flex;
   gap: 8px;
   align-items: center;
 }
 
 .cloud-sync-status {
-  max-width: 180px;
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 28px;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 24px;
+  font-size: 0;
   color: var(--text-muted);
-  font-size: 0.7rem;
+}
+
+.cloud-sync-status:empty {
+  display: none;
+}
+
+.cloud-sync-status::before {
+  content: "☁";
+  font-size: 22px;
+  line-height: 1;
+}
+
+.cloud-sync-status::after {
+  position: absolute;
+  right: -2px;
+  bottom: -1px;
+  display: grid;
+  width: 14px;
+  height: 14px;
+  place-items: center;
+  border: 1px solid var(--card-bg);
+  border-radius: 50%;
+  background: var(--status-green);
+  color: #fff;
+  content: "✓";
+  font-family: Arial, sans-serif;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.cloud-sync-status.sync-pending::after {
+  background: var(--text-muted);
+  content: "…";
 }
 
 .cloud-sync-status.sync-error {
   color: var(--alert-red);
+}
+
+.cloud-sync-status.sync-error::after {
+  background: var(--alert-red);
+  content: "×";
+  font-size: 13px;
+}
+
+.account-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
 }
 
 .firebase-signout-button {
@@ -2149,6 +2213,11 @@ body.teams-expanded .session-title {
   }
 
   .top-bar {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "brand"
+      "controls"
+      "quote";
     flex-wrap: wrap;
     justify-content: center;
     gap: 8px 16px;
@@ -2178,9 +2247,15 @@ body.teams-expanded .session-title {
   }
 }
 
+@media (max-width: 1200px) {
+  .account-controls {
+    flex-direction: row;
+    gap: 6px;
+  }
+}
+
 @media (min-width: 980px) and (max-width: 1200px) {
   .top-bar {
-    display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
       "brand controls"
@@ -2241,6 +2316,7 @@ body.teams-expanded .session-title {
   }
 
   .controls-zone {
+    display: flex;
     flex-wrap: wrap;
     gap: 6px;
   }
@@ -2252,9 +2328,8 @@ body.teams-expanded .session-title {
   }
 
   .cloud-sync-status {
-    flex: 1 1 100%;
-    max-width: none;
-    text-align: center;
+    flex: 0 0 28px;
+    width: 28px;
   }
 
   .dashboard-container,

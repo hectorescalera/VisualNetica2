@@ -166,6 +166,8 @@ function actualizarEstadoNube(mensaje, error = false) {
   if (estado) {
     estado.textContent = mensaje;
     estado.classList.toggle("sync-error", error);
+    estado.classList.toggle("sync-pending", !error && mensaje.startsWith("Sincronizando"));
+    estado.setAttribute("aria-label", mensaje);
     estado.title = mensaje;
   }
   const reintentar = document.getElementById("cloud-retry");

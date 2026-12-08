@@ -70,9 +70,11 @@
           <option value="3V_VIE">3° V (12:40 PM - 02:00 PM)</option>
         </optgroup>
       </select>
-      <span class="cloud-sync-status" id="cloud-sync-status" role="status" aria-live="polite"></span>
       <button type="button" class="btn-close hidden" id="cloud-retry" onclick="reintentarEscriturasFirebase()">Reintentar</button>
-      <button type="button" class="btn-close firebase-signout-button" id="firebase-signout" onclick="cerrarSesionFirebase()">Salir</button>
+      <div class="account-controls">
+        <span class="cloud-sync-status" id="cloud-sync-status" role="status" aria-live="polite"></span>
+        <button type="button" class="btn-close firebase-signout-button" id="firebase-signout" onclick="cerrarSesionFirebase()">Salir</button>
+      </div>
       <button class="btn-icon-only settings-gear settings-gear-main" id="btn-general-settings" onclick="abrirModalConfig()" title="Configuración general" aria-label="Configuración general"><span class="settings-gear-symbol" aria-hidden="true">⚙️</span></button>
     </div>
   </header>
