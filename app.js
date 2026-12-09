@@ -125,6 +125,7 @@ let historialAsistencia = [];
 let asistenciaActual = new Map();
 let asistenciaTomada = false;
 let modoAsistenciaActivo = false;
+let filasAlumnosEquipos = new Map();
 let historialEvaluacion = [];
 let resultadosEquiposActuales = new Map();
 let calificacionesManualesActuales = new Map();
@@ -296,7 +297,6 @@ function iniciarAplicacionLocal() {
   revisarHorarioAutomatico();
   actualizarResumenAsistencia();
   actualizarControlesEvaluacion();
-  renderizarHistorialAsistencia();
 
   // Al editar el cuadro de alumnos, se guarda en la lista del grupo activo
   document.getElementById("input-students").addEventListener("input", () => {
@@ -986,7 +986,6 @@ function aplicarCambioGrupo(grupoKey, seleccionManual = false) {
     mostrarEquipos([]);
     actualizarResumenAsistencia();
     actualizarControlesEvaluacion();
-    renderizarHistorialAsistencia();
     actualizarEstadoEquipos("Selecciona un grupo para sortear o fijar equipos.");
     return;
   }
@@ -1544,6 +1543,7 @@ function mostrarEquipos(equipos) {
   const grid = document.getElementById("teams-grid-content");
   grid.style.setProperty("--team-count", String(cantidadEquipos));
   grid.innerHTML = "";
+  filasAlumnosEquipos.clear();
   document.getElementById("teams-title").innerText = `EQUIPOS DE TRABAJO (${cantidadEquipos} EQUIPOS)`;
   const permiteAcomodar = puedeAcomodarEquiposManualmente();
 
@@ -1591,6 +1591,7 @@ function mostrarEquipos(equipos) {
       nombreAlumno.className = "team-member-name";
       nombreAlumno.innerText = nombre;
       li.appendChild(nombreAlumno);
+      li.dataset.alumno = nombre;
       if (nombre !== "Sin asignar" && permiteAcomodar) {
         li.draggable = true;
         li.classList.add("team-member-draggable");
@@ -1600,7 +1601,11 @@ function mostrarEquipos(equipos) {
             event.preventDefault();
             return;
           }
-          alumnoArrastradoEquipo = { indiceEquipo: n - 1, alumno: nombre };
+          const listaActual = li.closest(".team-members-list");
+          alumnoArrastradoEquipo = {
+            indiceEquipo: Number(listaActual.dataset.teamIndex),
+            alumno: nombre
+          };
           if (event.dataTransfer) {
             event.dataTransfer.effectAllowed = "move";
             event.dataTransfer.setData("text/plain", nombre);
@@ -1616,6 +1621,7 @@ function mostrarEquipos(equipos) {
         });
       }
       if (nombre !== "Sin asignar") {
+        filasAlumnosEquipos.set(nombre, li);
         if (modoAsistenciaActivo) {
           li.appendChild(crearMarcaAsistencia(nombre));
         }
@@ -1629,6 +1635,26 @@ function mostrarEquipos(equipos) {
     card.append(title, list);
     grid.appendChild(card);
   }
+}
+
+function actualizarControlCalificacionAlumno(alumno, numeroEquipo) {
+  const fila = filasAlumnosEquipos.get(alumno);
+  if (!fila) return;
+  const controlActual = fila.querySelector(".grade-indicator, .grade-controls");
+  if (!controlActual) return;
+  controlActual.replaceWith(crearControlCalificacion(alumno, numeroEquipo));
+}
+
+function actualizarEquipoEnEquipos(numeroEquipo) {
+  const lista = document.getElementById(`team-${numeroEquipo}`);
+  if (!lista) return;
+  const tarjeta = lista.closest(".team-card");
+  const controlActual = tarjeta.querySelector(".team-result-indicator, .team-result-controls");
+  if (controlActual) controlActual.replaceWith(crearControlResultadoEquipo(numeroEquipo));
+  lista.querySelectorAll("li[data-alumno]").forEach(fila => {
+    const alumno = fila.dataset.alumno;
+    if (alumno !== "Sin asignar") actualizarControlCalificacionAlumno(alumno, numeroEquipo);
+  });
 }
 
 function puedeAcomodarEquiposManualmente() {
@@ -1652,10 +1678,31 @@ function moverAlumnoEntreEquipos(indiceOrigen, indiceDestino, alumno) {
   if (!guardarSnapshotEvaluacionSiExiste()) {
     equipoDestino.pop();
     equipoOrigen.splice(indiceAlumno, 0, alumno);
+    return;
+  }
+
+  const filaAlumno = filasAlumnosEquipos.get(alumno);
+  const listaOrigen = document.getElementById(`team-${indiceOrigen + 1}`);
+  const listaDestino = document.getElementById(`team-${indiceDestino + 1}`);
+  if (!filaAlumno || !listaOrigen || !listaDestino) {
     mostrarEquipos(equiposActuales);
     return;
   }
-  mostrarEquipos(equiposActuales);
+
+  const marcadorVacioDestino = Array.from(listaDestino.children)
+    .find(fila => fila.dataset.alumno === "Sin asignar");
+  if (marcadorVacioDestino) marcadorVacioDestino.remove();
+  listaDestino.appendChild(filaAlumno);
+  if (listaOrigen.children.length === 0) {
+    const marcadorVacio = document.createElement("li");
+    const nombreVacio = document.createElement("span");
+    nombreVacio.className = "team-member-name";
+    nombreVacio.innerText = "Sin asignar";
+    marcadorVacio.dataset.alumno = "Sin asignar";
+    marcadorVacio.appendChild(nombreVacio);
+    listaOrigen.appendChild(marcadorVacio);
+  }
+  actualizarControlCalificacionAlumno(alumno, indiceDestino + 1);
   actualizarEstadoEquipos("Alumno movido. Puedes seguir ajustando los equipos y volver a fijarlos cuando termines.");
 }
 
@@ -1701,7 +1748,9 @@ function fijarEquiposActuales() {
   registroEquiposActualId = registro.id;
   mostrarEquipos(equiposActuales);
   actualizarEstadoEquipos("Equipos fijados para esta sesión y guardados en el historial.");
-  renderizarHistorialEquipos();
+  if (!document.getElementById("team-history-modal").classList.contains("hidden")) {
+    renderizarHistorialEquipos();
+  }
 }
 
 function desfijarEquiposSesion() {
@@ -1712,13 +1761,15 @@ function desfijarEquiposSesion() {
   if (!claveSesionEquipos || !equiposActualesFijados || !desfijarSnapshotActual()) return;
   mostrarEquipos(equiposActuales);
   actualizarEstadoEquipos("Equipos desfijados. Puedes mover alumnos entre equipos y volver a fijarlos cuando termines.");
-  renderizarHistorialEquipos();
+  if (!document.getElementById("team-history-modal").classList.contains("hidden")) {
+    renderizarHistorialEquipos();
+  }
 }
 
 function abrirHistorialEquipos() {
   prepararFiltrosHistorialEquipos();
-  renderizarHistorialEquipos();
   document.getElementById("team-history-modal").classList.remove("hidden");
+  renderizarHistorialEquipos();
 }
 
 function cerrarHistorialEquipos() {
@@ -1798,6 +1849,7 @@ function guardarConfiguracionCalificaciones() {
 }
 
 function renderizarHistorialEquipos() {
+  if (document.getElementById("team-history-modal").classList.contains("hidden")) return;
   const lista = document.getElementById("team-history-list");
   lista.innerHTML = "";
 
@@ -2115,8 +2167,18 @@ function crearEditorCalificacionesRegistro(registro) {
     if (!guardarCorreccionEvaluacion(actualizado)) return;
 
     if (claveSesionEquipos === registro.clave) {
+      const calificacionesAnteriores = calificacionesManualesActuales;
+      const alumnosModificados = new Set([
+        ...calificacionesAnteriores.keys(),
+        ...calificacionesNuevas.keys()
+      ]);
       calificacionesManualesActuales = calificacionesNuevas;
-      mostrarEquipos(equiposActuales);
+      alumnosModificados.forEach(alumno => {
+        const indiceEquipo = equiposActuales.findIndex(miembros => miembros.includes(alumno));
+        if (indiceEquipo >= 0 && calificacionesAnteriores.get(alumno) !== calificacionesNuevas.get(alumno)) {
+          actualizarControlCalificacionAlumno(alumno, indiceEquipo + 1);
+        }
+      });
     }
     renderizarHistorialEquipos();
   });
@@ -2829,8 +2891,12 @@ function reiniciarCicloEscolar() {
   actualizarEquipos(cantidadEquipos, false);
   mostrarEquipos(equiposActuales);
   renderizarEditorGrupos();
-  renderizarHistorialEquipos();
-  renderizarHistorialAsistencia();
+  if (!document.getElementById("team-history-modal").classList.contains("hidden")) {
+    renderizarHistorialEquipos();
+  }
+  if (!document.getElementById("attendance-history-modal").classList.contains("hidden")) {
+    renderizarHistorialAsistencia();
+  }
   actualizarResumenAsistencia();
   actualizarControlesEvaluacion();
   actualizarEstadoEquipos("Ciclo escolar reiniciado. Configura los grupos y alumnos para comenzar.");
@@ -2952,8 +3018,8 @@ function alternarModoAsistencia() {
 }
 
 function abrirHistorialAsistencia() {
-  renderizarHistorialAsistencia();
   document.getElementById("attendance-history-modal").classList.remove("hidden");
+  renderizarHistorialAsistencia();
 }
 
 function cerrarHistorialAsistencia() {
@@ -3015,7 +3081,6 @@ function cargarAsistenciaSesionActual() {
   asistenciaTomada = Boolean(registro && registro.tomada !== false);
   modoAsistenciaActivo = false;
   actualizarResumenAsistencia();
-  renderizarHistorialAsistencia();
   mostrarEquipos(equiposActuales);
 }
 
@@ -3363,7 +3428,7 @@ function ajustarCalificacion(alumno, cantidad) {
   nuevosAjustes.set(alumno, nuevoAjuste);
   if (!guardarRegistroEvaluacion(resultadosEquiposActuales, calificacionesManualesActuales, nuevosAjustes)) return;
   ajustesCalificacionActuales = nuevosAjustes;
-  mostrarEquipos(equiposActuales);
+  actualizarControlCalificacionAlumno(alumno, equipo + 1);
 }
 
 function guardarResultadoEquipo(numeroEquipo, resultado) {
@@ -3376,7 +3441,7 @@ function guardarResultadoEquipo(numeroEquipo, resultado) {
   if (!guardarRegistroEvaluacion(resultadosNuevos, calificacionesManualesActuales)) return;
 
   resultadosEquiposActuales = resultadosNuevos;
-  mostrarEquipos(equiposActuales);
+  actualizarEquipoEnEquipos(numeroEquipo);
 }
 
 function guardarCalificacionManual(alumno, input) {
@@ -3397,7 +3462,8 @@ function guardarCalificacionManual(alumno, input) {
 
   if (!guardarRegistroEvaluacion(resultadosEquiposActuales, calificacionesNuevas, ajustesCalificacionActuales)) return;
   calificacionesManualesActuales = calificacionesNuevas;
-  mostrarEquipos(equiposActuales);
+  const indiceEquipo = equiposActuales.findIndex(miembros => miembros.includes(alumno));
+  if (indiceEquipo >= 0) actualizarControlCalificacionAlumno(alumno, indiceEquipo + 1);
 }
 
 function crearRegistroEvaluacion(
@@ -3755,8 +3821,10 @@ function finalizarAsistenciaActual() {
   asistenciaTomada = true;
   modoAsistenciaActivo = false;
   actualizarResumenAsistencia();
-  mostrarEquipos(equiposActuales);
-  renderizarHistorialAsistencia();
+  filasAlumnosEquipos.forEach((fila, alumno) => actualizarMarcaAsistenciaEnEquipos(alumno));
+  if (!document.getElementById("attendance-history-modal").classList.contains("hidden")) {
+    renderizarHistorialAsistencia();
+  }
   return true;
 }
 
@@ -3790,34 +3858,29 @@ function guardarEstadoAsistencia(alumno, valor) {
   asistenciaActual = nuevosEstados;
   actualizarMarcaAsistenciaEnEquipos(alumno);
   actualizarResumenAsistencia();
-  renderizarHistorialAsistencia();
 }
 
 function actualizarMarcaAsistenciaEnEquipos(alumno) {
-  document.querySelectorAll(".team-members-list li").forEach(fila => {
-    if (!fila.firstChild || fila.firstChild.textContent !== alumno) return;
-    const marcaActual = fila.querySelector(".attendance-marker");
-    const marcaNueva = crearMarcaAsistencia(alumno);
+  const fila = filasAlumnosEquipos.get(alumno);
+  if (!fila) return;
+  const marcaActual = fila.querySelector(".attendance-marker");
+  const marcaNueva = crearMarcaAsistencia(alumno);
 
-    if (marcaActual && marcaActual.tagName === marcaNueva.tagName) {
-      marcaActual.className = marcaNueva.className;
-      marcaActual.innerText = marcaNueva.innerText;
-      marcaActual.title = marcaNueva.title;
-      marcaActual.setAttribute("aria-label", marcaNueva.getAttribute("aria-label"));
-      if (modoAsistenciaActivo) {
-        marcaActual.setAttribute("aria-pressed", marcaNueva.getAttribute("aria-pressed"));
-      }
-    } else if (marcaActual) {
-      marcaActual.replaceWith(marcaNueva);
+  if (marcaActual && marcaActual.tagName === marcaNueva.tagName) {
+    marcaActual.className = marcaNueva.className;
+    marcaActual.innerText = marcaNueva.innerText;
+    marcaActual.title = marcaNueva.title;
+    marcaActual.setAttribute("aria-label", marcaNueva.getAttribute("aria-label"));
+    if (modoAsistenciaActivo) {
+      marcaActual.setAttribute("aria-pressed", marcaNueva.getAttribute("aria-pressed"));
     }
+  } else if (marcaActual) {
+    marcaActual.replaceWith(marcaNueva);
+  }
 
-    const lista = fila.closest(".team-members-list");
-    const numeroEquipo = Number(lista.id.replace("team-", ""));
-    const calificacionActual = fila.querySelector(".grade-indicator, .grade-controls");
-    if (calificacionActual) {
-      calificacionActual.replaceWith(crearControlCalificacion(alumno, numeroEquipo));
-    }
-  });
+  const lista = fila.closest(".team-members-list");
+  const numeroEquipo = Number(lista.id.replace("team-", ""));
+  actualizarControlCalificacionAlumno(alumno, numeroEquipo);
 }
 
 function guardarRegistroAsistencia(registro) {
@@ -3843,6 +3906,7 @@ function guardarRegistroAsistencia(registro) {
 }
 
 function renderizarHistorialAsistencia() {
+  if (document.getElementById("attendance-history-modal").classList.contains("hidden")) return;
   const lista = document.getElementById("attendance-history-list");
   lista.innerHTML = "";
 
@@ -3970,14 +4034,26 @@ function crearEditorRegistroAsistencia(registro) {
     if (!guardarRegistroAsistencia(actualizado)) return;
 
     if (claveSesionEquipos === registro.clave) {
-      asistenciaActual = new Map(
+      const asistenciaAnterior = asistenciaActual;
+      const asistenciaNueva = new Map(
         actualizado.marcas.map(marca => [marca.alumno, normalizarEstadoAsistencia(marca.estado)])
       );
+      asistenciaActual = asistenciaNueva;
       asistenciaTomada = actualizado.tomada !== false;
       actualizarResumenAsistencia();
-      mostrarEquipos(equiposActuales);
+      const alumnosModificados = new Set([
+        ...asistenciaAnterior.keys(),
+        ...asistenciaNueva.keys()
+      ]);
+      alumnosModificados.forEach(alumno => {
+        if (asistenciaAnterior.get(alumno) !== asistenciaNueva.get(alumno)) {
+          actualizarMarcaAsistenciaEnEquipos(alumno);
+        }
+      });
     }
-    renderizarHistorialAsistencia();
+    if (!document.getElementById("attendance-history-modal").classList.contains("hidden")) {
+      renderizarHistorialAsistencia();
+    }
     const modalEquipos = document.getElementById("team-history-modal");
     if (!modalEquipos.classList.contains("hidden")) renderizarHistorialEquipos();
   });
@@ -4009,7 +4085,9 @@ function guardarAlumnosDelGrupoActivo() {
     });
   }
 
-  renderizarHistorialAsistencia();
+  if (!document.getElementById("attendance-history-modal").classList.contains("hidden")) {
+    renderizarHistorialAsistencia();
+  }
 }
 
 function generarEquiposAleatorios() {
